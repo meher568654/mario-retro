@@ -1,0 +1,248 @@
+import pygame
+import sys
+from enum import Enum
+
+# Initialize Pygame
+pygame.init()
+
+# Constants
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 600
+FPS = 60
+GRAVITY = 0.6
+PLAYER_SPEED = 5
+JUMP_POWER = 15
+
+class State(Enum):
+    IDLE = 1
+    RUNNING = 2
+    JUMPING = 3
+    FALLING = 4
+
+class Player(pygame.sprite.Sprite):
+    def __init__(self, x, y):
+        super().__init__()
+        self.width = 32
+        self.height = 48
+        self.image = pygame.Surface((self.width, self.height))
+        self.image.fill((255, 0, 0))  # Red rectangle for Mario
+        self.rect = self.image.get_rect()
+        self.rect.x = x
+        self.rect.y = y
+        
+        self.vel_x = 0
+        self.vel_y = 0
+        self.on_ground = False
+        self.facing_right = True
+        self.state = State.IDLE
+        
+    def handle_input(self, keys):
+        if keys[pygame.K_LEFT]:
+            self.vel_x = -PLAYER_SPEED
+            self.facing_right = False
+            self.state = State.RUNNING
+        elif keys[pygame.K_RIGHT]:
+            self.vel_x = PLAYER_SPEED
+            self.facing_right = True
+            self.state = State.RUNNING
+        else:
+            self.vel_x = 0
+            if self.on_ground:
+                self.state = State.IDLE
+        
+        if keys[pygame.K_SPACE] and self.on_ground:
+            self.vel_y = -JUMP_POWER
+            self.on_ground = False
+            self.state = State.JUMPING
+    
+    def update(self, platforms):
+        # Apply gravity
+        self.vel_y += GRAVITY
+        
+        # Update position
+        self.rect.x += self.vel_x
+        self.rect.y += self.vel_y
+        
+        # Check platform collisions
+        self.on_ground = False
+        
+        for platform in platforms:
+            if self.rect.colliderect(platform.rect):
+                if self.vel_y > 0:  # Falling
+                    self.rect.bottom = platform.rect.top
+                    self.vel_y = 0
+                    self.on_ground = True
+                    if self.state == State.JUMPING or self.state == State.FALLING:
+                        self.state = State.IDLE if self.vel_x == 0 else State.RUNNING
+                elif self.vel_y < 0:  # Jumping into platform
+                    self.rect.top = platform.rect.bottom
+                    self.vel_y = 0
+        
+        # Update state
+        if not self.on_ground and self.vel_y > 0:
+            self.state = State.FALLING
+        
+        # Keep player in bounds
+        if self.rect.left < 0:
+            self.rect.left = 0
+        if self.rect.right > SCREEN_WIDTH:
+            self.rect.right = SCREEN_WIDTH
+        
+        # Fall off screen (game over)
+        if self.rect.top > SCREEN_HEIGHT:
+            return False
+        
+        return True
+    
+    def draw(self, surface):
+        # Draw Mario as a simple rectangle with a circle head
+        pygame.draw.rect(surface, (255, 0, 0), self.rect)
+        head_pos = (self.rect.centerx, self.rect.top + 10)
+        pygame.draw.circle(surface, (255, 100, 0), head_pos, 8)
+
+class Platform(pygame.sprite.Sprite):
+    def __init__(self, x, y, width, height, color=(0, 150, 0)):
+        super().__init__()
+        self.rect = pygame.Rect(x, y, width, height)
+        self.image = pygame.Surface((width, height))
+        self.image.fill(color)
+        self.color = color
+    
+    def draw(self, surface):
+        pygame.draw.rect(surface, self.color, self.rect)
+
+class Enemy(pygame.sprite.Sprite):
+    def __init__(self, x, y, left_bound, right_bound):
+        super().__init__()
+        self.width = 32
+        self.height = 32
+        self.image = pygame.Surface((self.width, self.height))
+        self.image.fill((0, 0, 0))  # Black square for Goomba
+        self.rect = self.image.get_rect()
+        self.rect.x = x
+        self.rect.y = y
+        
+        self.vel_x = 2
+        self.left_bound = left_bound
+        self.right_bound = right_bound
+    
+    def update(self):
+        self.rect.x += self.vel_x
+        
+        if self.rect.left <= self.left_bound or self.rect.right >= self.right_bound:
+            self.vel_x *= -1
+    
+    def draw(self, surface):
+        pygame.draw.rect(surface, (0, 0, 0), self.rect)
+        # Draw eyes
+        pygame.draw.circle(surface, (255, 255, 255), (self.rect.left + 8, self.rect.top + 8), 3)
+        pygame.draw.circle(surface, (255, 255, 255), (self.rect.left + 20, self.rect.top + 8), 3)
+
+class Game:
+    def __init__(self):
+        self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+        pygame.display.set_caption("Retro Mario Game")
+        self.clock = pygame.time.Clock()
+        self.font = pygame.font.Font(None, 36)
+        
+        self.reset_level()
+    
+    def reset_level(self):
+        self.player = Player(50, SCREEN_HEIGHT - 150)
+        self.platforms = [
+            Platform(0, SCREEN_HEIGHT - 40, SCREEN_WIDTH, 40, (100, 100, 100)),  # Ground
+            Platform(200, 450, 200, 20, (0, 150, 0)),
+            Platform(500, 400, 200, 20, (0, 150, 0)),
+            Platform(150, 300, 150, 20, (0, 150, 0)),
+            Platform(500, 250, 150, 20, (0, 150, 0)),
+            Platform(250, 150, 200, 20, (0, 150, 0)),
+        ]
+        
+        self.enemies = [
+            Enemy(300, SCREEN_HEIGHT - 100, 200, 500),
+            Enemy(550, 370, 450, 750),
+        ]
+        
+        self.score = 0
+        self.game_over = False
+    
+    def handle_events(self):
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_r and self.game_over:
+                    self.reset_level()
+        
+        return True
+    
+    def update(self):
+        if self.game_over:
+            return
+        
+        keys = pygame.key.get_pressed()
+        self.player.handle_input(keys)
+        
+        # Update player
+        if not self.player.update(self.platforms):
+            self.game_over = True
+        
+        # Update enemies
+        for enemy in self.enemies:
+            enemy.update()
+            
+            # Check collision with player
+            if self.player.rect.colliderect(enemy.rect):
+                if self.player.vel_y > 0 and self.player.rect.top < enemy.rect.centery:
+                    # Player jumped on enemy
+                    self.enemies.remove(enemy)
+                    self.score += 100
+                else:
+                    # Enemy hit player
+                    self.game_over = True
+        
+        # Check if player reached the top (win condition)
+        if self.player.rect.top < 50:
+            self.score += 1000
+            self.reset_level()
+    
+    def draw(self):
+        self.screen.fill((135, 206, 235))  # Sky blue
+        
+        # Draw platforms
+        for platform in self.platforms:
+            platform.draw(self.screen)
+        
+        # Draw enemies
+        for enemy in self.enemies:
+            enemy.draw(self.screen)
+        
+        # Draw player
+        self.player.draw(self.screen)
+        
+        # Draw UI
+        score_text = self.font.render(f"Score: {self.score}", True, (255, 255, 255))
+        self.screen.blit(score_text, (10, 10))
+        
+        if self.game_over:
+            game_over_text = self.font.render("GAME OVER!", True, (255, 0, 0))
+            restart_text = self.font.render("Press R to Restart", True, (255, 255, 255))
+            self.screen.blit(game_over_text, (SCREEN_WIDTH // 2 - 150, SCREEN_HEIGHT // 2 - 50))
+            self.screen.blit(restart_text, (SCREEN_WIDTH // 2 - 150, SCREEN_HEIGHT // 2 + 20))
+        
+        pygame.display.flip()
+    
+    def run(self):
+        running = True
+        while running:
+            running = self.handle_events()
+            self.update()
+            self.draw()
+            self.clock.tick(FPS)
+        
+        pygame.quit()
+        sys.exit()
+
+if __name__ == "__main__":
+    game = Game()
+    game.run()
